@@ -12,11 +12,14 @@ import pandas as pd
 
 from dashboard.data import CANDIDATES
 
-# Paleta categórica validada (references/palette.md da skill dataviz), slots 1 e 2
-# em ordem fixa: russomanno -> blue, chalita -> aqua. Cores no modo claro.
+# Paleta categórica validada (references/palette.md da skill dataviz), slots 1 e 6
+# em ordem fixa: russomanno -> blue, chalita -> red. Escolhido deliberadamente como
+# o par de maior contraste perceptual dentro da paleta (polos opostos usados até
+# para codificar polaridade), a pedido do usuário — a atribuição por candidato
+# permanece fixa em todo o app. Cores no modo claro.
 CANDIDATE_COLOR_SCALE = alt.Scale(
     domain=[CANDIDATES["russomanno"]["name"], CANDIDATES["chalita"]["name"]],
-    range=["#2a78d6", "#1baf7a"],
+    range=["#2a78d6", "#e34948"],
 )
 
 # Rampa sequencial (um único hue "blue", claro->escuro) para a escala ORDINAL de
@@ -53,26 +56,40 @@ _BASE_CONFIG = {
 
 def theme_emphasis_chart(theme_df: pd.DataFrame) -> alt.Chart:
     """Barras agrupadas horizontais: nº de unidades por tema, por candidato,
-    ordenadas pelo total decrescente. `theme_df` tem colunas
+    ordenadas pelo total decrescente, com rótulo direto do valor ao final de
+    cada barra não-zero. `theme_df` tem colunas
     [theme_label, candidate_name, count, total]."""
     order = (
         theme_df.groupby("theme_label")["count"].sum().sort_values(ascending=False).index.tolist()
     )
+    base = alt.Chart(theme_df).encode(
+        y=alt.Y("theme_label:N", sort=order, title=None),
+        yOffset=alt.YOffset("candidate_name:N", sort=list(CANDIDATE_COLOR_SCALE.domain)),
+        x=alt.X("count:Q", title="Nº de unidades de conteúdo"),
+        tooltip=[
+            alt.Tooltip("theme_label:N", title="Tema"),
+            alt.Tooltip("candidate_name:N", title="Candidato"),
+            alt.Tooltip("count:Q", title="Unidades"),
+        ],
+    )
+    bars = base.mark_bar(cornerRadiusEnd=3).encode(
+        color=alt.Color("candidate_name:N", scale=CANDIDATE_COLOR_SCALE, title="Candidato"),
+    )
+    labels = (
+        base.transform_filter(alt.datum.count > 0)
+        .mark_text(align="left", dx=4, baseline="middle", fontSize=11, color="#52514e")
+        .encode(text=alt.Text("count:Q"))
+    )
     chart = (
-        alt.Chart(theme_df)
-        .mark_bar(cornerRadiusEnd=3)
-        .encode(
-            y=alt.Y("theme_label:N", sort=order, title=None),
-            yOffset=alt.YOffset("candidate_name:N", sort=list(CANDIDATE_COLOR_SCALE.domain)),
-            x=alt.X("count:Q", title="Nº de unidades de conteúdo"),
-            color=alt.Color("candidate_name:N", scale=CANDIDATE_COLOR_SCALE, title="Candidato"),
-            tooltip=[
-                alt.Tooltip("theme_label:N", title="Tema"),
-                alt.Tooltip("candidate_name:N", title="Candidato"),
-                alt.Tooltip("count:Q", title="Unidades"),
-            ],
+        (bars + labels)
+        .properties(
+            height=alt.Step(34),
+            title=alt.TitleParams(
+                text="Unidades de conteúdo por tema",
+                subtitle="Barras maiores = mais atenção do candidato àquele tema",
+                anchor="start",
+            ),
         )
-        .properties(height=alt.Step(34))
         .configure(**_BASE_CONFIG)
     )
     return chart
@@ -80,8 +97,8 @@ def theme_emphasis_chart(theme_df: pd.DataFrame) -> alt.Chart:
 
 def concreteness_chart(conc_long_df: pd.DataFrame) -> alt.Chart:
     """Barras empilhadas NORMALIZADAS (100%): distribuição proporcional de
-    concretude (1/2/3) por candidato. `conc_long_df` tem colunas
-    [candidate_name, concreteness, count].
+    concretude (1/2/3) por candidato, com rótulo de percentual em cada segmento.
+    `conc_long_df` tem colunas [candidate_name, concreteness, count].
 
     Normalizado (não contagem bruta) de propósito: Russomanno tem 106 unidades
     e Chalita 24 — um empilhado por contagem absoluta seria dominado pelo volume,
@@ -89,26 +106,69 @@ def concreteness_chart(conc_long_df: pd.DataFrame) -> alt.Chart:
     pergunta desta aba é "qual a composição de cada plano", não "qual é maior"."""
     conc_long_df = conc_long_df.copy()
     conc_long_df["level_label"] = conc_long_df["concreteness"].map(CONCRETENESS_LABELS)
-    chart = (
+
+    # Vega-Lite não centraliza texto automaticamente dentro de segmentos empilhados
+    # (o mark_text herda apenas a borda superior acumulada da pilha, não o meio) —
+    # por isso a posição do rótulo é calculada manualmente aqui: soma acumulada da
+    # proporção até o nível atual, menos metade da própria fatia.
+    base_calc = (
         alt.Chart(conc_long_df)
-        .mark_bar(cornerRadiusEnd=3, width=42)
+        .transform_joinaggregate(total="sum(count)", groupby=["candidate_name"])
+        .transform_calculate(percent="datum.count / datum.total")
+        .transform_window(
+            cume_percent="sum(percent)",
+            groupby=["candidate_name"],
+            sort=[{"field": "concreteness"}],
+            frame=[None, 0],
+        )
+        .transform_calculate(mid_percent="datum.cume_percent - datum.percent / 2")
         .encode(
-            x=alt.X("candidate_name:N", title=None, sort=list(CANDIDATE_COLOR_SCALE.domain)),
-            y=alt.Y("count:Q", stack="normalize", title="Proporção das unidades de conteúdo", axis=alt.Axis(format="%")),
-            color=alt.Color(
-                "concreteness:O",
-                scale=CONCRETENESS_COLOR_SCALE,
-                title="Nível de concretude",
-                legend=alt.Legend(labelExpr=_concreteness_label_expr()),
+            x=alt.X(
+                "candidate_name:N",
+                title=None,
+                sort=list(CANDIDATE_COLOR_SCALE.domain),
+                scale=alt.Scale(paddingInner=0.6, paddingOuter=0.4),
             ),
-            order=alt.Order("concreteness:O"),
             tooltip=[
                 alt.Tooltip("candidate_name:N", title="Candidato"),
                 alt.Tooltip("level_label:N", title="Nível"),
                 alt.Tooltip("count:Q", title="Unidades (contagem absoluta)"),
             ],
         )
-        .properties(height=320)
+    )
+
+    bars = base_calc.mark_bar(cornerRadiusEnd=3).encode(
+        y=alt.Y(
+            "count:Q",
+            stack="normalize",
+            title="Proporção das unidades de conteúdo",
+            axis=alt.Axis(format="%"),
+        ),
+        order=alt.Order("concreteness:O"),
+        color=alt.Color(
+            "concreteness:O",
+            scale=CONCRETENESS_COLOR_SCALE,
+            title="Nível de concretude",
+            legend=alt.Legend(labelExpr=_concreteness_label_expr()),
+        ),
+    )
+    labels = base_calc.mark_text(baseline="middle", fontSize=11).encode(
+        y=alt.Y("mid_percent:Q", title=None, scale=alt.Scale(domain=[0, 1])),
+        text=alt.Text("percent:Q", format=".0%"),
+        color=alt.condition(alt.datum.concreteness == 1, alt.value("#0b0b0b"), alt.value("#ffffff")),
+    )
+    chart = (
+        (bars + labels)
+        .resolve_scale(y="shared")
+        .properties(
+            width=220,
+            height=320,
+            title=alt.TitleParams(
+                text="Composição de cada plano por nível de concretude",
+                subtitle="Proporção, não contagem absoluta — Russomanno tem 106 unidades e Chalita 24",
+                anchor="start",
+            ),
+        )
         .configure(**_BASE_CONFIG)
     )
     return chart

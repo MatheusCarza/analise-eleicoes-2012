@@ -76,6 +76,12 @@ tab_emphasis, tab_concreteness, tab_gaps, tab_detail, tab_other, tab_method = st
 # ---------------------------------------------------------------------------
 with tab_emphasis:
     st.subheader("Em que tema cada candidato concentra mais atenção?")
+    st.markdown(
+        "Cada barra conta quantas propostas/princípios o candidato dedica a um tema. "
+        "Se você se importa mais com um assunto específico (educação, segurança...), "
+        "é aqui que se vê **quem fala mais sobre ele** — não é uma nota de qualidade, "
+        "só de volume de atenção."
+    )
 
     rows = []
     for agg in theme_aggregates:
@@ -110,6 +116,16 @@ with tab_emphasis:
 # ---------------------------------------------------------------------------
 with tab_concreteness:
     st.subheader("O quanto cada proposta é uma ação concreta e fiscalizável, ou um princípio genérico?")
+    st.markdown(
+        "Cada item dos dois planos foi classificado em um de três níveis, lendo o texto original:\n"
+        "- **Nível 1 — Slogan/princípio**: uma frase de valor, sem ação associada (ex.: \"Governo da Verdade\").\n"
+        "- **Nível 2 — Diretriz/objetivo geral**: aponta uma direção, mas sem meta específica "
+        "(ex.: \"racionalizar os gastos públicos\").\n"
+        "- **Nível 3 — Ação concreta e fiscalizável**: nomeia um programa, uma meta numérica ou um "
+        "verbo de ação específico (ex.: \"instituir a tarifa proporcional de ônibus\").\n\n"
+        "Quanto mais um plano se concentra no nível 3, mais fácil é cobrar o candidato depois; "
+        "quanto mais concentrado em 1-2, mais a promessa fica em aberto para ser interpretada."
+    )
 
     conc_rows = []
     for agg in concreteness_aggregates:
@@ -146,6 +162,12 @@ with tab_concreteness:
 # ---------------------------------------------------------------------------
 with tab_gaps:
     st.subheader("Temas onde um candidato praticamente não fala nada")
+    st.markdown(
+        "Um tema com contagem zero não é só uma curiosidade estatística — é um **sinal de alerta**: "
+        "o candidato pode não ter uma posição formada sobre aquele assunto, ou pode ter deixado de "
+        "priorizá-lo no documento. A tabela abaixo ordena os temas pela maior diferença entre os dois "
+        "candidatos (coluna \"Assimetria\")."
+    )
 
     gap_rows = []
     for agg in theme_aggregates:
@@ -226,24 +248,33 @@ with tab_other:
 with tab_method:
     st.subheader("Como os dados foram processados (MapReduce)")
     st.markdown(
-        "Os dois planos de governo foram lidos na íntegra e transcritos para unidades de "
-        "conteúdo estruturadas (`ContentUnit`), cada uma com um tema, um tipo "
-        "(proposta operacional / princípio / objetivo / diretriz) e um nível de concretude "
-        "(1 a 3). A partir daí, três pipelines MapReduce independentes processam os mesmos dados:"
+        "Os dois planos de governo foram lidos na íntegra e cada proposta/princípio virou um "
+        "\"cartão\" com um tema, um tipo e um nível de concretude anotados. Esses cartões passam "
+        "por três processos, cada um respondendo a uma das perguntas das abas anteriores:\n\n"
+        "1. **Map** — cada cartão recebe uma etiqueta (o tema, no Job 1; o candidato, no Job 2; "
+        "ou uma tag de convergência, no Job 3).\n"
+        "2. **Shuffle** — os cartões são empilhados de acordo com a etiqueta: todos os cartões de "
+        "\"Educação\" numa pilha, todos os de \"Segurança\" em outra, e assim por diante.\n"
+        "3. **Reduce** — cada pilha é resumida a um número: quantos cartões de cada candidato ela "
+        "tem (Job 1), qual a média de concretude (Job 2), ou se mais de um candidato aparece nela — "
+        "uma convergência real (Job 3).\n\n"
+        "Isso é o que alimenta, respectivamente, as abas **Ênfase Temática/Áreas Esquecidas**, "
+        "**Concretude vs. Abstração** e as **Convergências** (dentro de Áreas Esquecidas)."
     )
 
-    for title, map_fn, label in [
-        ("Job 1 — Ênfase temática / Áreas esquecidas", map_units, "tema"),
-        ("Job 2 — Concretude vs. abstração", map_concreteness, "candidato"),
-        ("Job 3 — Convergências", map_tags, "tag"),
-    ]:
-        pairs = map_fn(ALL_UNITS)
-        grouped = shuffle(pairs)
-        st.markdown(
-            f"**{title}** — map emitiu **{len(pairs)}** pares `({label}, unidade)` → "
-            f"shuffle agrupou em **{len(grouped)}** chaves distintas de `{label}` → "
-            f"reduce produziu **{len(grouped)}** linhas agregadas."
-        )
+    with st.expander("Detalhes técnicos — contagem ao vivo de cada job"):
+        for title, map_fn, label in [
+            ("Job 1 — Ênfase temática / Áreas esquecidas", map_units, "tema"),
+            ("Job 2 — Concretude vs. abstração", map_concreteness, "candidato"),
+            ("Job 3 — Convergências", map_tags, "tag"),
+        ]:
+            pairs = map_fn(ALL_UNITS)
+            grouped = shuffle(pairs)
+            st.markdown(
+                f"**{title}** — map emitiu **{len(pairs)}** pares `({label}, unidade)` → "
+                f"shuffle agrupou em **{len(grouped)}** chaves distintas de `{label}` → "
+                f"reduce produziu **{len(grouped)}** linhas agregadas."
+            )
 
     st.markdown("---")
     st.markdown(
