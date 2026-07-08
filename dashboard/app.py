@@ -1,0 +1,249 @@
+"""Dashboard comparativo dos planos de governo de Celso Russomanno e Gabriel
+Chalita para a Prefeitura de São Paulo (eleições municipais de 2012).
+
+Roda: streamlit run dashboard/app.py
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+import streamlit as st
+
+from dashboard.charts import concreteness_chart, theme_emphasis_chart
+from dashboard.data import ALL_UNITS, BRANDED_TERMS, CANDIDATES, CHALITA_UNITS, RUSSOMANNO_UNITS, THEMES
+from dashboard.mapreduce import (
+    map_concreteness,
+    map_tags,
+    map_units,
+    run_concreteness_pipeline,
+    run_overlap_pipeline,
+    run_theme_pipeline,
+    shuffle,
+)
+
+st.set_page_config(page_title="Russomanno vs. Chalita — Planos de Governo 2012", layout="wide")
+
+CAND_NAME = {k: v["name"] for k, v in CANDIDATES.items()}
+
+
+@st.cache_data
+def get_theme_aggregates():
+    return run_theme_pipeline(ALL_UNITS)
+
+
+@st.cache_data
+def get_concreteness_aggregates():
+    return run_concreteness_pipeline(ALL_UNITS)
+
+
+@st.cache_data
+def get_overlap_aggregates():
+    return run_overlap_pipeline(ALL_UNITS)
+
+
+theme_aggregates = get_theme_aggregates()
+concreteness_aggregates = get_concreteness_aggregates()
+overlap_aggregates = get_overlap_aggregates()
+
+st.title("Russomanno vs. Chalita — Planos de Governo (Prefeitura de São Paulo, 2012)")
+st.caption(
+    "Comparação construída com um pipeline MapReduce (map → shuffle → reduce) sobre o "
+    "conteúdo extraído dos dois planos de governo oficiais. Veja a aba **Metodologia** "
+    "para os detalhes do processamento."
+)
+
+tab_emphasis, tab_concreteness, tab_gaps, tab_detail, tab_other, tab_method = st.tabs(
+    [
+        "Ênfase Temática",
+        "Concretude vs. Abstração",
+        "Áreas Esquecidas",
+        "Por Tema (detalhe)",
+        "Outras Observações",
+        "Metodologia",
+    ]
+)
+
+# ---------------------------------------------------------------------------
+# Aba 1 — Ênfase Temática
+# ---------------------------------------------------------------------------
+with tab_emphasis:
+    st.subheader("Em que tema cada candidato concentra mais atenção?")
+
+    rows = []
+    for agg in theme_aggregates:
+        for cand_key, count in agg.counts_by_candidate.items():
+            rows.append({"theme_label": agg.theme_label, "candidate_name": CAND_NAME[cand_key], "count": count})
+    theme_df = pd.DataFrame(rows)
+
+    st.altair_chart(theme_emphasis_chart(theme_df), use_container_width=True)
+
+    totals_by_cand = {
+        cand_key: sum(agg.counts_by_candidate.get(cand_key, 0) for agg in theme_aggregates)
+        for cand_key in CANDIDATES
+    }
+    for cand_key in CANDIDATES:
+        top3 = (
+            theme_df[theme_df["candidate_name"] == CAND_NAME[cand_key]]
+            .sort_values("count", ascending=False)
+            .head(3)["theme_label"]
+            .tolist()
+        )
+        st.markdown(f"**Top 3 temas de {CAND_NAME[cand_key]}:** {', '.join(top3)}")
+
+    st.caption(
+        f"Contexto (não é o achado principal, apenas volume total): "
+        f"{CAND_NAME['russomanno']} = {totals_by_cand['russomanno']} unidades de conteúdo · "
+        f"{CAND_NAME['chalita']} = {totals_by_cand['chalita']} unidades de conteúdo. "
+        f"O plano de Chalita é majoritariamente de princípios/diretrizes (ver aba Concretude)."
+    )
+
+# ---------------------------------------------------------------------------
+# Aba 2 — Concretude vs. Abstração
+# ---------------------------------------------------------------------------
+with tab_concreteness:
+    st.subheader("O quanto cada proposta é uma ação concreta e fiscalizável, ou um princípio genérico?")
+
+    conc_rows = []
+    for agg in concreteness_aggregates:
+        for level, count in agg.distribution.items():
+            conc_rows.append({"candidate_name": CAND_NAME[agg.candidate], "concreteness": level, "count": count})
+    conc_df = pd.DataFrame(conc_rows)
+
+    st.altair_chart(concreteness_chart(conc_df), use_container_width=True)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        mean = next(a.mean for a in concreteness_aggregates if a.candidate == "russomanno")
+        st.metric(f"Concretude média — {CAND_NAME['russomanno']}", f"{mean:.2f} / 3")
+        st.markdown("**Exemplo nível 3 (ação concreta):**")
+        st.markdown("> \"Instituir a tarifa proporcional, estabelecendo valor mínimo e máximo ao usuário...\"")
+        st.markdown("**Exemplo nível 2 (mais genérico):**")
+        st.markdown("> \"Aplicar critérios ambientais e de sustentabilidade para todas as ações feitas pela prefeitura.\"")
+    with col2:
+        mean = next(a.mean for a in concreteness_aggregates if a.candidate == "chalita")
+        st.metric(f"Concretude média — {CAND_NAME['chalita']}", f"{mean:.2f} / 3")
+        st.markdown("**Exemplo nível 1 (slogan/princípio):**")
+        st.markdown("> \"Governo da Verdade — porque só a transparência vai garantir uma atuação eficiente.\"")
+        st.markdown("**Exemplo nível 2 (diretriz geral):**")
+        st.markdown("> \"Modernizar, informatizar e interligar a gestão pública municipal...\"")
+
+    st.info(
+        "O plano de Chalita, no documento fornecido, não contém itens de nível 3 "
+        "(nenhuma meta numérica ou programa operacional nomeado por setor) — é composto "
+        "inteiramente por princípios, objetivos e diretrizes de governança."
+    )
+
+# ---------------------------------------------------------------------------
+# Aba 3 — Áreas Esquecidas
+# ---------------------------------------------------------------------------
+with tab_gaps:
+    st.subheader("Temas onde um candidato praticamente não fala nada")
+
+    gap_rows = []
+    for agg in theme_aggregates:
+        if agg.theme_key == "governanca_geral":
+            continue  # catch-all conceitual, não é um "setor" comparável
+        r = agg.counts_by_candidate.get("russomanno", 0)
+        c = agg.counts_by_candidate.get("chalita", 0)
+        gap_rows.append(
+            {
+                "Tema": agg.theme_label,
+                CAND_NAME["russomanno"]: r,
+                CAND_NAME["chalita"]: c,
+                "Assimetria": abs(r - c),
+            }
+        )
+    gap_df = pd.DataFrame(gap_rows).sort_values("Assimetria", ascending=False)
+    st.dataframe(gap_df, width="stretch", hide_index=True)
+
+    missing_chalita = gap_df[gap_df[CAND_NAME["chalita"]] == 0]["Tema"].tolist()
+    missing_russomanno = gap_df[gap_df[CAND_NAME["russomanno"]] == 0]["Tema"].tolist()
+    if missing_chalita:
+        st.warning(f"**{CAND_NAME['chalita']} não apresenta propostas específicas para:** {', '.join(missing_chalita)}")
+    if missing_russomanno:
+        st.warning(f"**{CAND_NAME['russomanno']} não apresenta propostas específicas para:** {', '.join(missing_russomanno)}")
+    st.caption(
+        "Exclui o tema catch-all \"Governança e Princípios Gerais\", onde a maior parte do "
+        "conteúdo conceitual de Chalita está concentrada — ver aba Concretude."
+    )
+
+    with st.expander("Convergências — pontos onde os dois planos genuinamente se tocam"):
+        if not overlap_aggregates:
+            st.write("Nenhuma convergência detectada.")
+        for ov in overlap_aggregates:
+            st.markdown(f"**{ov.tag}**")
+            for u in ov.units:
+                st.markdown(f"- _{CAND_NAME[u.candidate]}_: {u.text}")
+
+# ---------------------------------------------------------------------------
+# Aba 4 — Por Tema (detalhe)
+# ---------------------------------------------------------------------------
+with tab_detail:
+    st.subheader("Comparação lado a lado, por tema")
+    theme_key = st.selectbox(
+        "Escolha um tema", options=list(THEMES.keys()), format_func=lambda k: THEMES[k]
+    )
+    agg = next(a for a in theme_aggregates if a.theme_key == theme_key)
+
+    col1, col2 = st.columns(2)
+    for col, cand_key in zip((col1, col2), CANDIDATES.keys()):
+        with col:
+            st.markdown(f"#### {CAND_NAME[cand_key]}")
+            units = agg.units_by_candidate.get(cand_key, [])
+            if not units:
+                st.write("_Sem propostas específicas registradas neste tema no documento._")
+            for u in units:
+                st.markdown(f"- ({u.content_type} · nível {u.concreteness}) {u.text}")
+
+# ---------------------------------------------------------------------------
+# Aba 5 — Outras Observações (secundário)
+# ---------------------------------------------------------------------------
+with tab_other:
+    st.caption("Leituras qualitativas/exploratórias — não são conclusões quantitativas do pipeline MapReduce.")
+    with st.expander("Leituras de vocabulário político"):
+        st.markdown(
+            "- **Russomanno**: vocabulário de eficiência/tecnologia/gestão — recorrência do "
+            "conceito \"Programa Administração Inteligente\" como eixo unificador de quase "
+            "todas as áreas.\n"
+            "- **Chalita**: vocabulário de desigualdade socioespacial, descentralização e "
+            "participação democrática — enquadramento mais sociológico/territorial do que operacional."
+        )
+    with st.expander("Marcas registradas (nomes de programas e slogans)"):
+        for cand_key, terms in BRANDED_TERMS.items():
+            st.markdown(f"**{CAND_NAME[cand_key]}:** " + " · ".join(terms))
+
+# ---------------------------------------------------------------------------
+# Aba 6 — Metodologia
+# ---------------------------------------------------------------------------
+with tab_method:
+    st.subheader("Como os dados foram processados (MapReduce)")
+    st.markdown(
+        "Os dois planos de governo foram lidos na íntegra e transcritos para unidades de "
+        "conteúdo estruturadas (`ContentUnit`), cada uma com um tema, um tipo "
+        "(proposta operacional / princípio / objetivo / diretriz) e um nível de concretude "
+        "(1 a 3). A partir daí, três pipelines MapReduce independentes processam os mesmos dados:"
+    )
+
+    for title, map_fn, label in [
+        ("Job 1 — Ênfase temática / Áreas esquecidas", map_units, "tema"),
+        ("Job 2 — Concretude vs. abstração", map_concreteness, "candidato"),
+        ("Job 3 — Convergências", map_tags, "tag"),
+    ]:
+        pairs = map_fn(ALL_UNITS)
+        grouped = shuffle(pairs)
+        st.markdown(
+            f"**{title}** — map emitiu **{len(pairs)}** pares `({label}, unidade)` → "
+            f"shuffle agrupou em **{len(grouped)}** chaves distintas de `{label}` → "
+            f"reduce produziu **{len(grouped)}** linhas agregadas."
+        )
+
+    st.markdown("---")
+    st.markdown(
+        "**Nota sobre os documentos-fonte:** o plano de Russomanno (PRB) é um documento "
+        "operacional de 6 páginas com 10 áreas numeradas e 106 propostas de ação concretas. "
+        "O plano de Chalita (PMDB) é um documento de 12 páginas majoritariamente conceitual — "
+        "6 princípios, 4 objetivos e 14 diretrizes de governança — sem itemização setorial "
+        "equivalente. Essa assimetria é tratada como um achado central da análise, não como "
+        "uma limitação a ser escondida."
+    )
+    st.caption("Fonte: planos de governo oficiais registrados para as eleições municipais de São Paulo, 2012.")
