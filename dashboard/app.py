@@ -6,6 +6,14 @@ Roda: streamlit run dashboard/app.py
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+# Garante que a raiz do projeto esteja no sys.path, independentemente do cwd de
+# onde `streamlit run` foi chamado — sem isso, `import dashboard.*` só funciona
+# por acidente quando o comando é executado a partir da raiz do projeto.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import pandas as pd
 import streamlit as st
 
