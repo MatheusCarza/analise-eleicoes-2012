@@ -10,7 +10,10 @@ from __future__ import annotations
 import altair as alt
 import pandas as pd
 
-from dashboard.data import CANDIDATES
+from dashboard.data import CANDIDATES, THEMES
+
+CHALITA_NAME = CANDIDATES["chalita"]["name"]
+GOVERNANCA_LABEL = THEMES["governanca_geral"]
 
 # Paleta categórica validada (references/palette.md da skill dataviz), slots 1 e 6
 # em ordem fixa: russomanno -> blue, chalita -> red. Escolhido deliberadamente como
@@ -80,8 +83,18 @@ def theme_emphasis_chart(theme_df: pd.DataFrame) -> alt.Chart:
         .mark_text(align="left", dx=4, baseline="middle", fontSize=11, color="#52514e")
         .encode(text=alt.Text("count:Q"))
     )
+    # Anotação fixa: a maior barra do gráfico é "Governança e Princípios Gerais" de
+    # Chalita, e sem contexto pareceria só "o tema mais falado" — o texto deixa claro
+    # que é conteúdo conceitual, não um setor comparável aos das demais barras.
+    annotation = (
+        base.transform_filter(
+            (alt.datum.theme_label == GOVERNANCA_LABEL) & (alt.datum.candidate_name == CHALITA_NAME)
+        )
+        .mark_text(align="left", dx=28, baseline="middle", fontSize=10, fontStyle="italic", color=MUTED_INK)
+        .encode(text=alt.value("⚠ conteúdo conceitual — não comparável setor a setor"))
+    )
     chart = (
-        (bars + labels)
+        (bars + labels + annotation)
         .properties(
             height=alt.Step(34),
             title=alt.TitleParams(
@@ -157,8 +170,21 @@ def concreteness_chart(conc_long_df: pd.DataFrame) -> alt.Chart:
         text=alt.Text("percent:Q", format=".0%"),
         color=alt.condition(alt.datum.concreteness == 1, alt.value("#0b0b0b"), alt.value("#ffffff")),
     )
+    # Anotação fixa: Chalita não tem nenhuma unidade de nível 3 (ação concreta) — a
+    # ausência de uma cor no gráfico não fala por si só, por isso é nomeada aqui,
+    # ancorada no topo da pilha de Chalita (soma acumulada = 1.0 no último segmento).
+    annotation = (
+        base_calc.transform_filter(
+            (alt.datum.candidate_name == CHALITA_NAME) & (alt.datum.concreteness == 2)
+        )
+        .mark_text(align="center", dy=-10, baseline="bottom", fontSize=10, fontStyle="italic", color=MUTED_INK)
+        .encode(
+            y=alt.Y("cume_percent:Q", title=None, scale=alt.Scale(domain=[0, 1])),
+            text=alt.value("0% nível 3"),
+        )
+    )
     chart = (
-        (bars + labels)
+        (bars + labels + annotation)
         .resolve_scale(y="shared")
         .properties(
             width=220,

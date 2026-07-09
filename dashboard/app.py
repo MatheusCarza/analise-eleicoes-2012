@@ -53,6 +53,36 @@ theme_aggregates = get_theme_aggregates()
 concreteness_aggregates = get_concreteness_aggregates()
 overlap_aggregates = get_overlap_aggregates()
 
+# Lacunas por tema setorial (exclui o catch-all "governanca_geral", que não é um
+# setor comparável) — calculado uma vez aqui e reaproveitado pelo resumo executivo
+# e pela aba "Lacunas e Convergências".
+gap_rows = []
+for agg in theme_aggregates:
+    if agg.theme_key == "governanca_geral":
+        continue
+    r = agg.counts_by_candidate.get("russomanno", 0)
+    c = agg.counts_by_candidate.get("chalita", 0)
+    gap_rows.append(
+        {
+            "Tema": agg.theme_label,
+            CAND_NAME["russomanno"]: r,
+            CAND_NAME["chalita"]: c,
+            "Assimetria": abs(r - c),
+        }
+    )
+gap_df = pd.DataFrame(gap_rows).sort_values("Assimetria", ascending=False)
+missing_chalita = gap_df[gap_df[CAND_NAME["chalita"]] == 0]["Tema"].tolist()
+missing_russomanno = gap_df[gap_df[CAND_NAME["russomanno"]] == 0]["Tema"].tolist()
+
+mean_by_cand = {a.candidate: a.mean for a in concreteness_aggregates}
+top_theme = {
+    cand_key: max(
+        ((a.theme_label, a.counts_by_candidate.get(cand_key, 0)) for a in theme_aggregates),
+        key=lambda pair: pair[1],
+    )
+    for cand_key in CANDIDATES
+}
+
 st.title("Russomanno vs. Chalita — Planos de Governo (Prefeitura de São Paulo, 2012)")
 st.caption(
     "Comparação construída com um pipeline MapReduce (map → shuffle → reduce) sobre o "
@@ -60,11 +90,34 @@ st.caption(
     "para os detalhes do processamento."
 )
 
+st.markdown("#### Resumo executivo")
+kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+kpi1.metric(f"Concretude média — {CAND_NAME['russomanno']}", f"{mean_by_cand['russomanno']:.2f} / 3")
+kpi2.metric(f"Concretude média — {CAND_NAME['chalita']}", f"{mean_by_cand['chalita']:.2f} / 3")
+kpi3.metric("Setores sem proposta de Chalita", f"{len(missing_chalita)} de {len(gap_df)}")
+kpi4.metric("Convergências reais entre os planos", len(overlap_aggregates))
+
+st.markdown(
+    f"- **Ênfase** — {CAND_NAME['russomanno']} fala mais de **{top_theme['russomanno'][0]}** "
+    f"({top_theme['russomanno'][1]} unidades); {CAND_NAME['chalita']} concentra-se em "
+    f"**{top_theme['chalita'][0]}** ({top_theme['chalita'][1]} unidades) — um tema de princípios "
+    "gerais, não um setor de política pública.\n"
+    f"- **Concretude** — o plano de {CAND_NAME['russomanno']} tem média "
+    f"{mean_by_cand['russomanno']:.2f}/3 (a maioria são ações nomeadas e fiscalizáveis); o de "
+    f"{CAND_NAME['chalita']} tem média {mean_by_cand['chalita']:.2f}/3 (predominam princípios e "
+    "diretrizes gerais, sem meta específica). Veja como essa média é calculada na aba "
+    "**Concretude vs. Abstração**.\n"
+    f"- **Lacunas** — {CAND_NAME['chalita']} não apresenta propostas específicas em "
+    f"{len(missing_chalita)} dos {len(gap_df)} setores comparáveis; os dois planos só convergem de "
+    f"fato em {len(overlap_aggregates)} pontos (ver aba **Lacunas e Convergências**)."
+)
+st.divider()
+
 tab_emphasis, tab_concreteness, tab_gaps, tab_detail, tab_other, tab_method = st.tabs(
     [
         "Ênfase Temática",
         "Concretude vs. Abstração",
-        "Áreas Esquecidas",
+        "Lacunas e Convergências",
         "Por Tema (detalhe)",
         "Outras Observações",
         "Metodologia",
@@ -135,17 +188,36 @@ with tab_concreteness:
 
     st.altair_chart(concreteness_chart(conc_df), use_container_width=True)
 
+    agg_by_cand = {a.candidate: a for a in concreteness_aggregates}
+
+    def _formula(agg):
+        dist = agg.distribution
+        terms = " + ".join(f"{dist.get(lvl, 0)}×{lvl}" for lvl in (1, 2, 3))
+        total = sum(dist.values())
+        return f"({terms}) ÷ {total} = {agg.mean:.2f}"
+
+    with st.expander("Como essa média é calculada?"):
+        st.markdown(
+            "A média é a soma de (nº de unidades naquele nível × o nível) dividida pelo total de "
+            "unidades do candidato:\n\n"
+            f"- {CAND_NAME['russomanno']}: {_formula(agg_by_cand['russomanno'])}\n"
+            f"- {CAND_NAME['chalita']}: {_formula(agg_by_cand['chalita'])}\n\n"
+            "**Importante**: nível de concretude é uma escala *ordinal* — 1/2/3 são categorias "
+            "de concretude, não unidades numéricas igualmente espaçadas. Tratá-las como número "
+            "para calcular uma média é uma simplificação deliberada que permite comparar os dois "
+            "planos num único índice; leia o resultado como um **índice comparativo**, não como "
+            "uma medida absoluta de qualidade."
+        )
+
     col1, col2 = st.columns(2)
     with col1:
-        mean = next(a.mean for a in concreteness_aggregates if a.candidate == "russomanno")
-        st.metric(f"Concretude média — {CAND_NAME['russomanno']}", f"{mean:.2f} / 3")
+        st.metric(f"Concretude média — {CAND_NAME['russomanno']}", f"{agg_by_cand['russomanno'].mean:.2f} / 3")
         st.markdown("**Exemplo nível 3 (ação concreta):**")
         st.markdown("> \"Instituir a tarifa proporcional, estabelecendo valor mínimo e máximo ao usuário...\"")
         st.markdown("**Exemplo nível 2 (mais genérico):**")
         st.markdown("> \"Aplicar critérios ambientais e de sustentabilidade para todas as ações feitas pela prefeitura.\"")
     with col2:
-        mean = next(a.mean for a in concreteness_aggregates if a.candidate == "chalita")
-        st.metric(f"Concretude média — {CAND_NAME['chalita']}", f"{mean:.2f} / 3")
+        st.metric(f"Concretude média — {CAND_NAME['chalita']}", f"{agg_by_cand['chalita'].mean:.2f} / 3")
         st.markdown("**Exemplo nível 1 (slogan/princípio):**")
         st.markdown("> \"Governo da Verdade — porque só a transparência vai garantir uma atuação eficiente.\"")
         st.markdown("**Exemplo nível 2 (diretriz geral):**")
@@ -158,7 +230,7 @@ with tab_concreteness:
     )
 
 # ---------------------------------------------------------------------------
-# Aba 3 — Áreas Esquecidas
+# Aba 3 — Lacunas e Convergências
 # ---------------------------------------------------------------------------
 with tab_gaps:
     st.subheader("Temas onde um candidato praticamente não fala nada")
@@ -169,25 +241,8 @@ with tab_gaps:
         "candidatos (coluna \"Assimetria\")."
     )
 
-    gap_rows = []
-    for agg in theme_aggregates:
-        if agg.theme_key == "governanca_geral":
-            continue  # catch-all conceitual, não é um "setor" comparável
-        r = agg.counts_by_candidate.get("russomanno", 0)
-        c = agg.counts_by_candidate.get("chalita", 0)
-        gap_rows.append(
-            {
-                "Tema": agg.theme_label,
-                CAND_NAME["russomanno"]: r,
-                CAND_NAME["chalita"]: c,
-                "Assimetria": abs(r - c),
-            }
-        )
-    gap_df = pd.DataFrame(gap_rows).sort_values("Assimetria", ascending=False)
     st.dataframe(gap_df, width="stretch", hide_index=True)
 
-    missing_chalita = gap_df[gap_df[CAND_NAME["chalita"]] == 0]["Tema"].tolist()
-    missing_russomanno = gap_df[gap_df[CAND_NAME["russomanno"]] == 0]["Tema"].tolist()
     if missing_chalita:
         st.warning(f"**{CAND_NAME['chalita']} não apresenta propostas específicas para:** {', '.join(missing_chalita)}")
     if missing_russomanno:
@@ -197,13 +252,24 @@ with tab_gaps:
         "conteúdo conceitual de Chalita está concentrada — ver aba Concretude."
     )
 
-    with st.expander("Convergências — pontos onde os dois planos genuinamente se tocam"):
-        if not overlap_aggregates:
-            st.write("Nenhuma convergência detectada.")
-        for ov in overlap_aggregates:
-            st.markdown(f"**{ov.tag}**")
-            for u in ov.units:
-                st.markdown(f"- _{CAND_NAME[u.candidate]}_: {u.text}")
+    st.markdown("---")
+    st.subheader("Convergências — pontos onde os dois planos genuinamente se tocam")
+    st.markdown(
+        "Apesar da assimetria acima, existem **4 pontos concretos** onde os dois candidatos "
+        "tratam do mesmo assunto — vale a pena ler lado a lado, porque mostra a diferença de "
+        "estilo (concreto vs. abstrato) aplicada a um mesmo tema."
+    )
+    if not overlap_aggregates:
+        st.write("Nenhuma convergência detectada.")
+    for ov in overlap_aggregates:
+        st.markdown(f"**{ov.tag.capitalize()}**")
+        cols = st.columns(2)
+        units_by_cand = {u.candidate: u for u in ov.units}
+        for col, cand_key in zip(cols, CANDIDATES.keys()):
+            with col:
+                unit = units_by_cand.get(cand_key)
+                st.markdown(f"_{CAND_NAME[cand_key]}_")
+                st.markdown(f"> {unit.text}" if unit else "_(sem menção a este ponto)_")
 
 # ---------------------------------------------------------------------------
 # Aba 4 — Por Tema (detalhe)
@@ -258,8 +324,18 @@ with tab_method:
         "3. **Reduce** — cada pilha é resumida a um número: quantos cartões de cada candidato ela "
         "tem (Job 1), qual a média de concretude (Job 2), ou se mais de um candidato aparece nela — "
         "uma convergência real (Job 3).\n\n"
-        "Isso é o que alimenta, respectivamente, as abas **Ênfase Temática/Áreas Esquecidas**, "
-        "**Concretude vs. Abstração** e as **Convergências** (dentro de Áreas Esquecidas)."
+        "Isso é o que alimenta, respectivamente, as abas **Ênfase Temática/Lacunas**, "
+        "**Concretude vs. Abstração** e as **Convergências** (dentro de Lacunas e Convergências)."
+    )
+
+    st.warning(
+        "**Limitação metodológica:** o tema, o tipo e o nível de concretude de cada unidade, "
+        "assim como as 4 tags de convergência (funcionalismo, informatização, subprefeituras, "
+        "centro), foram atribuídos por **leitura humana** dos dois PDFs — não por um classificador "
+        "automático de texto. Outro leitor poderia rotular um item de forma um pouco diferente. "
+        "A média de concretude, em especial, trata uma escala ordinal (1/2/3) como se fosse "
+        "numérica para permitir comparação — veja o cálculo detalhado na aba **Concretude vs. "
+        "Abstração**."
     )
 
     with st.expander("Detalhes técnicos — contagem ao vivo de cada job"):
