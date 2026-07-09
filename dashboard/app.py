@@ -18,7 +18,7 @@ import pandas as pd
 import streamlit as st
 
 from dashboard.charts import concreteness_chart, theme_emphasis_chart
-from dashboard.data import ALL_UNITS, BRANDED_TERMS, CANDIDATES, CHALITA_UNITS, RUSSOMANNO_UNITS, THEMES
+from dashboard.data import ALL_UNITS, BRANDED_TERMS, CANDIDATES, CHALITA_UNITS, RUSSOMANNO_UNITS, THEME_DESCRIPTIONS, THEMES
 from dashboard.mapreduce import (
     map_concreteness,
     map_tags,
@@ -164,6 +164,10 @@ with tab_emphasis:
         f"O plano de Chalita é majoritariamente de princípios/diretrizes (ver aba Concretude)."
     )
 
+    with st.expander("O que cada tema inclui"):
+        for theme_key, theme_label in THEMES.items():
+            st.markdown(f"**{theme_label}** — {THEME_DESCRIPTIONS[theme_key]}")
+
 # ---------------------------------------------------------------------------
 # Aba 2 — Concretude vs. Abstração
 # ---------------------------------------------------------------------------
@@ -218,15 +222,20 @@ with tab_concreteness:
         st.markdown("> \"Aplicar critérios ambientais e de sustentabilidade para todas as ações feitas pela prefeitura.\"")
     with col2:
         st.metric(f"Concretude média — {CAND_NAME['chalita']}", f"{agg_by_cand['chalita'].mean:.2f} / 3")
+        st.markdown("**Exemplo nível 3 (ação concreta):**")
+        st.markdown("> \"Reavaliar e atualizar o Plano Diretor de São Paulo.\"")
         st.markdown("**Exemplo nível 1 (slogan/princípio):**")
         st.markdown("> \"Governo da Verdade — porque só a transparência vai garantir uma atuação eficiente.\"")
-        st.markdown("**Exemplo nível 2 (diretriz geral):**")
-        st.markdown("> \"Modernizar, informatizar e interligar a gestão pública municipal...\"")
 
+    chalita_n3 = agg_by_cand["chalita"].distribution.get(3, 0)
+    chalita_total = agg_by_cand["chalita"].total
     st.info(
-        "O plano de Chalita, no documento fornecido, não contém itens de nível 3 "
-        "(nenhuma meta numérica ou programa operacional nomeado por setor) — é composto "
-        "inteiramente por princípios, objetivos e diretrizes de governança."
+        f"O plano de Chalita tem {chalita_n3} de {chalita_total} unidades em nível 3 "
+        f"({chalita_n3 / chalita_total:.0%}) — poucas, mas não zero: são diretrizes que nomeiam um "
+        "instrumento legal ou institucional específico e existente (ex.: o Plano Diretor, as "
+        "subprefeituras, a Emenda n.30 da Lei Orgânica) sobre o qual incide uma ação verificável. "
+        "A maioria do plano, ainda assim, permanece em princípios e diretrizes gerais (níveis 1-2) "
+        "sem meta ou programa nomeado por setor."
     )
 
 # ---------------------------------------------------------------------------
@@ -279,6 +288,7 @@ with tab_detail:
     theme_key = st.selectbox(
         "Escolha um tema", options=list(THEMES.keys()), format_func=lambda k: THEMES[k]
     )
+    st.caption(THEME_DESCRIPTIONS[theme_key])
     agg = next(a for a in theme_aggregates if a.theme_key == theme_key)
 
     col1, col2 = st.columns(2)
@@ -338,6 +348,25 @@ with tab_method:
         "Abstração**."
     )
 
+    with st.expander("Reauditoria da nota de concretude — o que mudou e por quê"):
+        st.markdown(
+            "Uma revisão comparou itens de estrutura equivalente nos dois candidatos e encontrou "
+            "uma inconsistência real: o formato do documento do Russomanno (lista numerada, verbos "
+            "de ação curtos) estava puxando notas de concretude para cima mesmo quando o conteúdo "
+            "não era mais específico que uma diretriz do Chalita. Exemplo mais direto — dois itens "
+            "quase idênticos, notas diferentes antes da correção:\n\n"
+            "- Russomanno: *\"Informatizar todo o sistema de educação municipal\"* — nível 3\n"
+            "- Chalita: *\"Modernizar, informatizar e interligar a gestão pública municipal...\"* — nível 2\n\n"
+            "A régua foi reescrita com critérios explícitos (ver docstring de `dashboard/data.py`) e "
+            "reaplicada aos 130 itens dos dois candidatos, não só aos do Chalita. Resultado: **11 "
+            "itens do Russomanno foram rebaixados** (3→2) e **5 itens do Chalita foram promovidos** "
+            "(2→3, todos citando um instrumento legal ou institucional específico e existente — "
+            "Plano Diretor, subprefeituras, orçamento municipal, Emenda n.30 da Lei Orgânica). A "
+            "média de Russomanno caiu de 2.76 para 2.66; a de Chalita subiu de 1.75 para 1.96. A "
+            "diferença entre os dois diminuiu, mas não desapareceu — o que sobra depois da correção "
+            "é uma diferença real entre os documentos, não um artefato da forma como foram lidos."
+        )
+
     with st.expander("Detalhes técnicos — contagem ao vivo de cada job"):
         for title, map_fn, label in [
             ("Job 1 — Ênfase temática / Áreas esquecidas", map_units, "tema"),
@@ -355,7 +384,8 @@ with tab_method:
     st.markdown("---")
     st.markdown(
         "**Nota sobre os documentos-fonte:** o plano de Russomanno (PRB) é um documento "
-        "operacional de 6 páginas com 10 áreas numeradas e 106 propostas de ação concretas. "
+        "operacional de 6 páginas com 10 áreas numeradas e 106 propostas itemizadas (nem todas "
+        "igualmente concretas — ver aba Concretude vs. Abstração). "
         "O plano de Chalita (PMDB) é um documento de 12 páginas majoritariamente conceitual — "
         "6 princípios, 4 objetivos e 14 diretrizes de governança — sem itemização setorial "
         "equivalente. Essa assimetria é tratada como um achado central da análise, não como "

@@ -170,21 +170,12 @@ def concreteness_chart(conc_long_df: pd.DataFrame) -> alt.Chart:
         text=alt.Text("percent:Q", format=".0%"),
         color=alt.condition(alt.datum.concreteness == 1, alt.value("#0b0b0b"), alt.value("#ffffff")),
     )
-    # Anotação fixa: Chalita não tem nenhuma unidade de nível 3 (ação concreta) — a
-    # ausência de uma cor no gráfico não fala por si só, por isso é nomeada aqui,
-    # ancorada no topo da pilha de Chalita (soma acumulada = 1.0 no último segmento).
-    annotation = (
-        base_calc.transform_filter(
-            (alt.datum.candidate_name == CHALITA_NAME) & (alt.datum.concreteness == 2)
-        )
-        .mark_text(align="center", dy=-10, baseline="bottom", fontSize=10, fontStyle="italic", color=MUTED_INK)
-        .encode(
-            y=alt.Y("cume_percent:Q", title=None, scale=alt.Scale(domain=[0, 1])),
-            text=alt.value("0% nível 3"),
-        )
-    )
+    # Sem anotação fixa aqui de propósito: após a reauditoria (ver Metodologia), Chalita
+    # passou a ter uma fração real de nível 3 — os rótulos de percentual em cada
+    # segmento (`labels`, acima) já contam essa história sem precisar de um texto
+    # fixo que ficaria desatualizado caso os dados mudem de novo.
     chart = (
-        (bars + labels + annotation)
+        (bars + labels)
         .resolve_scale(y="shared")
         .properties(
             width=220,
